@@ -126,7 +126,7 @@ export function HelpDeskApp() {
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages, busy, thinkingStep]);
+  }, [messages, busy, thinkingStep, error]);
 
   useEffect(() => {
     if (!busy) return;
@@ -386,16 +386,6 @@ export function HelpDeskApp() {
         </aside>
 
         <main className="main" data-open={mobileTab === "ask"}>
-          {error ? (
-            <div className="notice">
-              <span>{error}</span>
-              {retryQuestion ? (
-                <button className="ghost-btn" type="button" onClick={() => void ask(retryQuestion, { retry: true })}>
-                  Retry
-                </button>
-              ) : null}
-            </div>
-          ) : null}
           <div className="chat-log" ref={logRef}>
             {messages.length === 0 ? (
               <section className="welcome">
@@ -433,6 +423,16 @@ export function HelpDeskApp() {
                 </article>
               ))
             )}
+            {error ? (
+              <div className="notice">
+                <span>{error}</span>
+                {retryQuestion ? (
+                  <button className="ghost-btn" type="button" onClick={() => void ask(retryQuestion, { retry: true })}>
+                    Retry
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
             {busy ? (
               <div className="thinking-card" aria-live="polite">
                 <div className="thinking-orb" aria-hidden="true">
