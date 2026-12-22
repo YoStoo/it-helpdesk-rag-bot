@@ -17,7 +17,8 @@ The knowledge base ships with five service-desk manuals:
 - Shows the retrieved document name, section, snippet, and BM25 relevance score.
 - Suggests follow-up questions you can run with one click.
 - Works in **Demo Mode** with no API key.
-- Optionally uses a live LLM from Settings or environment variables.
+- When `GEMINI_API_KEY` is set on the server, visitors start in Live LLM mode with Gemini.
+- Falls back to Demo Mode if the Gemini key is missing, the request fails, or Gemini rate-limits.
 
 ## How the RAG pipeline works
 
@@ -48,11 +49,13 @@ npm start
 
 ## Optional live LLM
 
-Demo Mode is the default and needs no API key. To try Live LLM, open Settings and add a key for that browser session. The published app does not ask for or store provider API keys.
+If `GEMINI_API_KEY` is set, the desk starts in Live LLM mode and answers with Gemini, still grounded in the retrieved passages. If the key is missing, Gemini fails, or Gemini rate-limits, the desk writes the Demo Mode answer instead.
 
-Local Ollama URLs work when you run the app on your own machine. A hosted deployment cannot reach a model server on your laptop.
+```bash
+GEMINI_API_KEY=...
+```
 
-If Live LLM is selected but no key is configured, the app falls back to Demo Mode and says so.
+You can also open Settings and add a key for that browser session. Local Ollama URLs work when you run the app on your own machine. A hosted deployment cannot reach a model server on your laptop.
 
 ## Sample upload
 

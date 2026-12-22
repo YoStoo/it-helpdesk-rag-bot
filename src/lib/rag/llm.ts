@@ -27,14 +27,32 @@ export function serverLlmStatus(): {
 }
 
 export function resolveServerLlm(): ResolvedLlm | null {
-  return null;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return {
+    provider: "gemini",
+    apiKey,
+    baseUrl: "https://generativelanguage.googleapis.com",
+    model: process.env.LLM_MODEL?.trim() || DEFAULT_MODELS.gemini,
+    usedServerKey: true,
+  };
 }
 
 export async function resolveRequestLlm(config?: LlmConfig): Promise<ResolvedLlm | null> {
-  const provider = config?.provider || "openai";
-  const apiKey = config?.apiKey?.trim() || "";
+  const visitorKey = config?.apiKey?.trim() || "";
   const customBaseUrl = config?.baseUrl?.trim() || "";
+  const visitorConfigured =
+    Boolean(visitorKey) || (config?.provider === "openai-compatible" && Boolean(customBaseUrl));
 
+  if (!visitorConfigured) {
+    const server = resolveServerLlm();
+    if (!server) return null;
+    await assertSafeLlmUrl(`${server.baseUrl.replace(/\/$/, "")}/`);
+    return server;
+  }
+
+  const provider = config?.provider || "openai";
+  const apiKey = visitorKey;
   if (provider === "openai-compatible") {
     if (!customBaseUrl) return null;
   } else if (!apiKey) {
@@ -142,6 +160,9 @@ async function callGemini(llm: ResolvedLlm, system: string, user: string): Promi
     }),
   });
 
+  if (response.status === 429) {
+    throw new Error("Gemini rate-limited the request.");
+  }
   if (response.status < 200 || response.status >= 300) {
     throw new Error("The Gemini request failed.");
   }

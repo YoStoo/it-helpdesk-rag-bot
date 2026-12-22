@@ -6,7 +6,7 @@ const WINDOW_MS = 10 * 60 * 1000;
 const LIMITS: Record<string, number> = {
   ask: 80,
   upload: 24,
-  live: 12,
+  live: 30,
 };
 
 export function checkRateLimit(

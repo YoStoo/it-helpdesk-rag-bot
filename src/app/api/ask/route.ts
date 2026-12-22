@@ -1,7 +1,7 @@
 import { PRELOADED_DOCUMENTS, SAMPLE_QUESTIONS } from "@/lib/kb";
 import { synthesizeDemoAnswer } from "@/lib/rag/demo-answer";
 import { suggestFollowUps } from "@/lib/rag/follow-ups";
-import { generateLiveAnswer, resolveRequestLlm } from "@/lib/rag/llm";
+import { generateLiveAnswer, resolveRequestLlm, resolveServerLlm } from "@/lib/rag/llm";
 import { sanitizeUploadedDocument } from "@/lib/rag/parse-upload";
 import { checkRateLimit } from "@/lib/rag/rate-limit";
 import { retrieveChunks } from "@/lib/rag/retrieve";
@@ -45,7 +45,9 @@ export async function POST(request: Request) {
 
   const documents = [...PRELOADED_DOCUMENTS, ...uploaded];
   const { sources, chunksSearched } = retrieveChunks(question, documents);
-  const requestedMode: AskMode = body.mode === "live" ? "live" : "demo";
+  const serverGemini = resolveServerLlm();
+  const requestedMode: AskMode =
+    body.mode === "demo" ? "demo" : body.mode === "live" || serverGemini ? "live" : "demo";
 
   let mode: AskMode = "demo";
   let answer = "";
@@ -61,7 +63,7 @@ export async function POST(request: Request) {
           "Live LLM mode is not configured, so this answer was written in Demo Mode from the retrieved passages.";
       } else if (llm.usedServerKey && !checkRateLimit("live").ok) {
         notice =
-          "Live LLM is busy right now, so this answer was written in Demo Mode from the retrieved passages.";
+          "Gemini is busy right now, so this answer was written in Demo Mode from the retrieved passages.";
       } else {
         answer = await generateLiveAnswer(question, sources, llm);
         mode = "live";
@@ -73,10 +75,8 @@ export async function POST(request: Request) {
         };
       }
     } catch (error) {
-      notice =
-        error instanceof Error
-          ? `${error.message} Falling back to Demo Mode.`
-          : "Live LLM mode failed. Falling back to Demo Mode.";
+      const reason = error instanceof Error ? error.message : "Live LLM mode failed.";
+      notice = `${reason} Falling back to Demo Mode.`;
     }
   }
 

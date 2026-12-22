@@ -66,6 +66,7 @@ export function HelpDeskApp() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState("");
   const [mode, setMode] = useState<AskMode>("demo");
+  const [serverGemini, setServerGemini] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -89,6 +90,15 @@ export function HelpDeskApp() {
         setError("Could not load the preloaded knowledge base.");
         hydrateFromBrowser(setUploads, setSettings);
       });
+
+    void fetch("/api/status")
+      .then((response) => response.json())
+      .then((data: { llmConfigured?: boolean; defaultMode?: AskMode }) => {
+        const configured = Boolean(data.llmConfigured);
+        setServerGemini(configured);
+        if (data.defaultMode === "live" || configured) setMode("live");
+      })
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -121,8 +131,7 @@ export function HelpDeskApp() {
             text: document.text,
           })),
           llm:
-            mode === "live" &&
-            (settings.apiKey || settings.provider === "openai-compatible")
+            mode === "live" && (settings.apiKey || settings.provider === "openai-compatible")
               ? {
                   provider: settings.provider,
                   apiKey: settings.apiKey || undefined,
@@ -325,8 +334,10 @@ export function HelpDeskApp() {
                 <h2>Ask a real IT question</h2>
                 <p>
                   This desk searches five preloaded manuals, then writes a cited answer from the
-                  passages it retrieved. Demo Mode needs no API key, so the live portfolio link
-                  always works.
+                  passages it retrieved.{" "}
+                  {serverGemini
+                    ? "Live Gemini is on for this desk, and Demo Mode stays available if Gemini is unavailable."
+                    : "Demo Mode needs no API key, so the live portfolio link always works."}
                 </p>
                 <div className="chip-row">
                   {SAMPLE_QUESTIONS.map((sample) => (
@@ -427,9 +438,10 @@ export function HelpDeskApp() {
           >
             <h2>Live LLM settings</h2>
             <p className="muted">
-              Demo Mode stays the default and needs no API key. To use Live LLM, add a key
-              here for this browser session. If no key is configured, Live LLM falls back to
-              Demo Mode.
+              {serverGemini
+                ? "This desk uses the server Gemini key by default. You can still add a different key here for this browser session."
+                : "Demo Mode is the default and needs no API key. To use Live LLM, add a key here for this browser session."}{" "}
+              If Gemini is unavailable or rate-limited, answers fall back to Demo Mode.
             </p>
             <label htmlFor="provider">Provider</label>
             <select
