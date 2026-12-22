@@ -3,7 +3,7 @@ import { synthesizeDemoAnswer } from "@/lib/rag/demo-answer";
 import { suggestFollowUps } from "@/lib/rag/follow-ups";
 import { generateLiveAnswer, resolveRequestLlm } from "@/lib/rag/llm";
 import { sanitizeUploadedDocument } from "@/lib/rag/parse-upload";
-import { checkRateLimit, clientKey } from "@/lib/rag/rate-limit";
+import { checkRateLimit } from "@/lib/rag/rate-limit";
 import { retrieveChunks } from "@/lib/rag/retrieve";
 import type { AskMode, AskRequest, AskResponse, SourceDocument } from "@/lib/types";
 
@@ -11,7 +11,7 @@ const MAX_QUESTION = 500;
 const MAX_UPLOADS = 6;
 
 export async function POST(request: Request) {
-  const limit = checkRateLimit(`ask:${clientKey(request)}`);
+  const limit = checkRateLimit("ask");
   if (!limit.ok) {
     return Response.json(
       { error: "Too many questions. Wait a few minutes and try again." },
@@ -59,6 +59,9 @@ export async function POST(request: Request) {
       if (!llm) {
         notice =
           "Live LLM mode is not configured, so this answer was written in Demo Mode from the retrieved passages.";
+      } else if (llm.usedServerKey && !checkRateLimit("live").ok) {
+        notice =
+          "Live LLM is busy right now, so this answer was written in Demo Mode from the retrieved passages.";
       } else {
         answer = await generateLiveAnswer(question, sources, llm);
         mode = "live";

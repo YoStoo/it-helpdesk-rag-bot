@@ -1,3 +1,4 @@
+import { safeLlmFetch } from "@/lib/rag/safe-fetch";
 import { assertSafeLlmUrl } from "@/lib/rag/safe-url";
 import type { LlmConfig, LlmProvider, RetrievedChunk } from "@/lib/types";
 
@@ -88,9 +89,9 @@ export async function resolveRequestLlm(config?: LlmConfig): Promise<ResolvedLlm
     if (!baseUrl) {
       throw new Error("OpenAI-compatible mode needs a base URL.");
     }
-    if (provider === "openai-compatible") {
-      await assertSafeLlmUrl(baseUrl);
-    }
+    await assertSafeLlmUrl(
+      provider === "openai-compatible" ? baseUrl : `${baseUrl.replace(/\/$/, "")}/`,
+    );
     return {
       provider,
       apiKey,
@@ -102,9 +103,11 @@ export async function resolveRequestLlm(config?: LlmConfig): Promise<ResolvedLlm
 
   const server = resolveServerLlm();
   if (!server) return null;
-  if (server.provider === "openai-compatible") {
-    await assertSafeLlmUrl(server.baseUrl);
-  }
+  await assertSafeLlmUrl(
+    server.provider === "openai-compatible"
+      ? server.baseUrl
+      : `${server.baseUrl.replace(/\/$/, "")}/`,
+  );
   return server;
 }
 
@@ -148,7 +151,7 @@ async function callOpenAiCompatible(
   };
   if (llm.apiKey) headers.Authorization = `Bearer ${llm.apiKey}`;
 
-  const response = await fetch(endpoint, {
+  const response = await safeLlmFetch(endpoint, {
     method: "POST",
     headers,
     body: JSON.stringify({
@@ -160,13 +163,12 @@ async function callOpenAiCompatible(
         { role: "user", content: user },
       ],
     }),
-    signal: AbortSignal.timeout(20000),
   });
 
-  if (!response.ok) {
-    throw new Error(`The LLM request failed with status ${response.status}.`);
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error("The LLM request failed.");
   }
-  const data = (await response.json()) as {
+  const data = JSON.parse(response.text) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
   const text = data.choices?.[0]?.message?.content?.trim();
@@ -178,7 +180,7 @@ async function callGemini(llm: ResolvedLlm, system: string, user: string): Promi
   const endpoint = `${llm.baseUrl.replace(/\/$/, "")}/v1beta/models/${encodeURIComponent(
     llm.model,
   )}:generateContent`;
-  const response = await fetch(endpoint, {
+  const response = await safeLlmFetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -189,13 +191,12 @@ async function callGemini(llm: ResolvedLlm, system: string, user: string): Promi
       contents: [{ role: "user", parts: [{ text: user }] }],
       generationConfig: { temperature: 0.2, maxOutputTokens: 700 },
     }),
-    signal: AbortSignal.timeout(20000),
   });
 
-  if (!response.ok) {
-    throw new Error(`The Gemini request failed with status ${response.status}.`);
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error("The Gemini request failed.");
   }
-  const data = (await response.json()) as {
+  const data = JSON.parse(response.text) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
   const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim();

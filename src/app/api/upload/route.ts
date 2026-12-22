@@ -1,9 +1,9 @@
 import { chunkDocument } from "@/lib/rag/chunk";
 import { parseUploadedFile } from "@/lib/rag/parse-upload";
-import { checkRateLimit, clientKey } from "@/lib/rag/rate-limit";
+import { checkRateLimit } from "@/lib/rag/rate-limit";
 
 export async function POST(request: Request) {
-  const limit = checkRateLimit(`upload:${clientKey(request)}`);
+  const limit = checkRateLimit("upload");
   if (!limit.ok) {
     return Response.json(
       { error: "Too many uploads. Wait a few minutes and try again." },
