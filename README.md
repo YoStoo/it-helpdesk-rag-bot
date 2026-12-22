@@ -48,28 +48,11 @@ npm start
 
 ## Optional live LLM
 
-Demo Mode is the default. To enable Live LLM, use either the Settings modal or environment variables:
-
-```bash
-# OpenAI
-OPENAI_API_KEY=...
-LLM_MODEL=gpt-4o-mini
-
-# Gemini
-GEMINI_API_KEY=...
-LLM_PROVIDER=gemini
-LLM_MODEL=gemini-2.0-flash
-
-# OpenAI-compatible or local Ollama
-LLM_PROVIDER=openai-compatible
-LLM_BASE_URL=http://127.0.0.1:11434/v1
-LLM_API_KEY=ollama
-LLM_MODEL=llama3.1
-```
+Demo Mode is the default and needs no API key. To try Live LLM, open Settings and add a key for that browser session. The published app does not ask for or store provider API keys.
 
 Local Ollama URLs work when you run the app on your own machine. A hosted deployment cannot reach a model server on your laptop.
 
-If Live LLM is selected but no key is available, the app falls back to Demo Mode and says so.
+If Live LLM is selected but no key is configured, the app falls back to Demo Mode and says so.
 
 ## Sample upload
 

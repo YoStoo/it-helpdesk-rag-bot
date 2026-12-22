@@ -27,88 +27,37 @@ export function serverLlmStatus(): {
 }
 
 export function resolveServerLlm(): ResolvedLlm | null {
-  const explicitProvider = normalizeProvider(process.env.LLM_PROVIDER);
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  const genericKey = process.env.LLM_API_KEY?.trim();
-  const baseUrl = process.env.LLM_BASE_URL?.trim();
-  const model = process.env.LLM_MODEL?.trim();
-
-  if (explicitProvider === "gemini" && (geminiKey || genericKey)) {
-    return {
-      provider: "gemini",
-      apiKey: geminiKey || genericKey || "",
-      baseUrl: "https://generativelanguage.googleapis.com",
-      model: model || DEFAULT_MODELS.gemini,
-      usedServerKey: true,
-    };
-  }
-  if ((explicitProvider === "openai" || (!explicitProvider && openaiKey)) && (openaiKey || genericKey)) {
-    return {
-      provider: "openai",
-      apiKey: openaiKey || genericKey || "",
-      baseUrl: "https://api.openai.com/v1",
-      model: model || DEFAULT_MODELS.openai,
-      usedServerKey: true,
-    };
-  }
-  if (baseUrl && (genericKey || openaiKey)) {
-    return {
-      provider: "openai-compatible",
-      apiKey: genericKey || openaiKey || "",
-      baseUrl,
-      model: model || DEFAULT_MODELS["openai-compatible"],
-      usedServerKey: true,
-    };
-  }
-  if (geminiKey) {
-    return {
-      provider: "gemini",
-      apiKey: geminiKey,
-      baseUrl: "https://generativelanguage.googleapis.com",
-      model: model || DEFAULT_MODELS.gemini,
-      usedServerKey: true,
-    };
-  }
   return null;
 }
 
 export async function resolveRequestLlm(config?: LlmConfig): Promise<ResolvedLlm | null> {
-  if (config?.apiKey?.trim() || config?.baseUrl?.trim()) {
-    const provider = config.provider || "openai";
-    const apiKey = config.apiKey?.trim() || "";
-    if (provider !== "openai-compatible" && !apiKey) {
-      throw new Error("Live LLM mode needs an API key.");
-    }
-    const baseUrl =
-      provider === "gemini"
-        ? "https://generativelanguage.googleapis.com"
-        : provider === "openai"
-          ? "https://api.openai.com/v1"
-          : (config.baseUrl?.trim() || "");
-    if (!baseUrl) {
-      throw new Error("OpenAI-compatible mode needs a base URL.");
-    }
-    await assertSafeLlmUrl(
-      provider === "openai-compatible" ? baseUrl : `${baseUrl.replace(/\/$/, "")}/`,
-    );
-    return {
-      provider,
-      apiKey,
-      baseUrl,
-      model: config.model?.trim() || DEFAULT_MODELS[provider],
-      usedServerKey: false,
-    };
+  const provider = config?.provider || "openai";
+  const apiKey = config?.apiKey?.trim() || "";
+  const customBaseUrl = config?.baseUrl?.trim() || "";
+
+  if (provider === "openai-compatible") {
+    if (!customBaseUrl) return null;
+  } else if (!apiKey) {
+    return null;
   }
 
-  const server = resolveServerLlm();
-  if (!server) return null;
+  const baseUrl =
+    provider === "gemini"
+      ? "https://generativelanguage.googleapis.com"
+      : provider === "openai"
+        ? "https://api.openai.com/v1"
+        : customBaseUrl;
+
   await assertSafeLlmUrl(
-    server.provider === "openai-compatible"
-      ? server.baseUrl
-      : `${server.baseUrl.replace(/\/$/, "")}/`,
+    provider === "openai-compatible" ? baseUrl : `${baseUrl.replace(/\/$/, "")}/`,
   );
-  return server;
+  return {
+    provider,
+    apiKey,
+    baseUrl,
+    model: config?.model?.trim() || DEFAULT_MODELS[provider],
+    usedServerKey: false,
+  };
 }
 
 export async function generateLiveAnswer(
@@ -202,9 +151,4 @@ async function callGemini(llm: ResolvedLlm, system: string, user: string): Promi
   const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("").trim();
   if (!text) throw new Error("Gemini returned an empty answer.");
   return text;
-}
-
-function normalizeProvider(value: string | undefined): LlmProvider | undefined {
-  if (value === "openai" || value === "gemini" || value === "openai-compatible") return value;
-  return undefined;
 }

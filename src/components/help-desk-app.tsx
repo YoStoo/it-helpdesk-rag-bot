@@ -68,7 +68,6 @@ export function HelpDeskApp() {
   const [mode, setMode] = useState<AskMode>("demo");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [serverLlm, setServerLlm] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<Settings>(emptySettings);
   const [mobileTab, setMobileTab] = useState<"ask" | "kb" | "sources">("ask");
@@ -90,11 +89,6 @@ export function HelpDeskApp() {
         setError("Could not load the preloaded knowledge base.");
         hydrateFromBrowser(setUploads, setSettings);
       });
-
-    void fetch("/api/status")
-      .then((response) => response.json())
-      .then((data: { llmConfigured: boolean }) => setServerLlm(data.llmConfigured))
-      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -127,7 +121,8 @@ export function HelpDeskApp() {
             text: document.text,
           })),
           llm:
-            mode === "live"
+            mode === "live" &&
+            (settings.apiKey || settings.provider === "openai-compatible")
               ? {
                   provider: settings.provider,
                   apiKey: settings.apiKey || undefined,
@@ -432,9 +427,9 @@ export function HelpDeskApp() {
           >
             <h2>Live LLM settings</h2>
             <p className="muted">
-              Demo Mode stays the default. Add a key here for this browser session, or set
-              OPENAI_API_KEY, GEMINI_API_KEY, or LLM_BASE_URL on the server.
-              {serverLlm ? " A server key is already configured." : ""}
+              Demo Mode stays the default and needs no API key. To use Live LLM, add a key
+              here for this browser session. If no key is configured, Live LLM falls back to
+              Demo Mode.
             </p>
             <label htmlFor="provider">Provider</label>
             <select
