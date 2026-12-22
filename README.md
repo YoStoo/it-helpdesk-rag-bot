@@ -20,6 +20,10 @@ It also lets you:
 - See the retrieved document name, section, and snippet
 - Run suggested follow-up questions with one click
 - Inspect the knowledge base and chunk counts in the sidebar
+- Switch between a saved Dark and Light mode with the theme toggle in the header
+- Get answers from Live Gemini by default, with an animated thinking card while the answer is generated
+- Start fresh anytime with the **New chat** button in the header
+- Open the collapsed **Technical details** toggle to see the retrieval stats (BM25 ranking, relevance scores, and response time)
 
 ## How the RAG pipeline works
 
