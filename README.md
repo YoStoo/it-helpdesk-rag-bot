@@ -34,7 +34,7 @@ Uploaded files stay in the browser and are sent with each question. The preloade
 
 **Demo Mode** needs no API key. It builds a step-by-step answer directly from the top retrieved passages and cites them. This is the fallback whenever a live model is unavailable.
 
-**Live LLM mode** sends the same retrieved passages to a model and asks for a grounded, cited answer. When `GEMINI_API_KEY` is set on the server, the desk starts in Live LLM mode with Gemini. If the key is missing, the Gemini request fails, or Gemini rate-limits, the desk writes the Demo Mode answer instead.
+**Live LLM mode** sends the same retrieved passages to a model and asks for a grounded, cited answer. When `GEMINI_API_KEY` is set on the server, the desk starts in Live LLM mode with Gemini `gemini-3.8-flash`. If that default model is unavailable, the desk retries once with `gemini-3.5-flash-lite`. If the key is missing, the Gemini request fails, or Gemini rate-limits, the desk writes the Demo Mode answer instead.
 
 Settings can also hold a browser-session key for Gemini, OpenAI, or an OpenAI-compatible endpoint such as a local Ollama server. A hosted deployment cannot reach a model server on your laptop.
 
@@ -60,7 +60,7 @@ Optional Gemini key for local Live LLM mode:
 GEMINI_API_KEY=...
 ```
 
-Without that key, local runs stay in Demo Mode.
+The default Gemini model is `gemini-3.8-flash`. Without that key, local runs stay in Demo Mode.
 
 ## Sample upload
 

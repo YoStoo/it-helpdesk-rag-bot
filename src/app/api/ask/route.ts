@@ -65,12 +65,13 @@ export async function POST(request: Request) {
         notice =
           "Gemini is busy right now, so this answer was written in Demo Mode from the retrieved passages.";
       } else {
-        answer = await generateLiveAnswer(question, sources, llm);
+        const live = await generateLiveAnswer(question, sources, llm);
+        answer = live.text;
         mode = "live";
         grounded = sources.length > 0;
         llmMeta = {
           provider: llm.provider,
-          model: llm.model,
+          model: live.model,
           usedServerKey: llm.usedServerKey,
         };
       }

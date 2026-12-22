@@ -4,9 +4,11 @@ import type { LlmConfig, LlmProvider, RetrievedChunk } from "@/lib/types";
 
 const DEFAULT_MODELS: Record<LlmProvider, string> = {
   openai: "gpt-4o-mini",
-  gemini: "gemini-2.0-flash",
+  gemini: "gemini-3.8-flash",
   "openai-compatible": "llama3.1",
 };
+
+const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 export type ResolvedLlm = {
   provider: LlmProvider;
@@ -14,6 +16,12 @@ export type ResolvedLlm = {
   baseUrl: string;
   model: string;
   usedServerKey: boolean;
+  usedDefaultModel: boolean;
+};
+
+export type LiveAnswer = {
+  text: string;
+  model: string;
 };
 
 export function serverLlmStatus(): {
@@ -29,12 +37,14 @@ export function serverLlmStatus(): {
 export function resolveServerLlm(): ResolvedLlm | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
+  const explicitModel = process.env.LLM_MODEL?.trim() || "";
   return {
     provider: "gemini",
     apiKey,
     baseUrl: "https://generativelanguage.googleapis.com",
-    model: process.env.LLM_MODEL?.trim() || DEFAULT_MODELS.gemini,
+    model: explicitModel || DEFAULT_MODELS.gemini,
     usedServerKey: true,
+    usedDefaultModel: !explicitModel,
   };
 }
 
@@ -69,12 +79,14 @@ export async function resolveRequestLlm(config?: LlmConfig): Promise<ResolvedLlm
   await assertSafeLlmUrl(
     provider === "openai-compatible" ? baseUrl : `${baseUrl.replace(/\/$/, "")}/`,
   );
+  const explicitModel = config?.model?.trim() || "";
   return {
     provider,
     apiKey,
     baseUrl,
-    model: config?.model?.trim() || DEFAULT_MODELS[provider],
+    model: explicitModel || DEFAULT_MODELS[provider],
     usedServerKey: false,
+    usedDefaultModel: !explicitModel,
   };
 }
 
@@ -82,7 +94,7 @@ export async function generateLiveAnswer(
   question: string,
   sources: RetrievedChunk[],
   llm: ResolvedLlm,
-): Promise<string> {
+): Promise<LiveAnswer> {
   const context = sources
     .map(
       (source, index) =>
@@ -104,7 +116,10 @@ export async function generateLiveAnswer(
   if (llm.provider === "gemini") {
     return callGemini(llm, system, user);
   }
-  return callOpenAiCompatible(llm, system, user);
+  return {
+    text: await callOpenAiCompatible(llm, system, user),
+    model: llm.model,
+  };
 }
 
 async function callOpenAiCompatible(
@@ -143,9 +158,58 @@ async function callOpenAiCompatible(
   return text;
 }
 
-async function callGemini(llm: ResolvedLlm, system: string, user: string): Promise<string> {
+async function callGemini(llm: ResolvedLlm, system: string, user: string): Promise<LiveAnswer> {
+  try {
+    return {
+      text: await requestGemini(llm, llm.model, system, user),
+      model: llm.model,
+    };
+  } catch (error) {
+    if (!shouldRetryGeminiFallback(llm, error)) throw error;
+    return {
+      text: await requestGemini(llm, GEMINI_FALLBACK_MODEL, system, user),
+      model: GEMINI_FALLBACK_MODEL,
+    };
+  }
+}
+
+function shouldRetryGeminiFallback(llm: ResolvedLlm, error: unknown): boolean {
+  return (
+    llm.usedDefaultModel &&
+    llm.model === DEFAULT_MODELS.gemini &&
+    error instanceof GeminiModelError &&
+    error.modelNotFound
+  );
+}
+
+class GeminiModelError extends Error {
+  readonly status: number;
+  readonly modelNotFound: boolean;
+
+  constructor(message: string, status: number, modelNotFound: boolean) {
+    super(message);
+    this.name = "GeminiModelError";
+    this.status = status;
+    this.modelNotFound = modelNotFound;
+  }
+}
+
+function isGeminiModelNotFound(status: number, body: string): boolean {
+  if (status === 404) return true;
+  if (status !== 400) return false;
+  return /not found|not supported|NOT_FOUND|unknown model|invalid model|is not found for API version/i.test(
+    body,
+  );
+}
+
+async function requestGemini(
+  llm: ResolvedLlm,
+  model: string,
+  system: string,
+  user: string,
+): Promise<string> {
   const endpoint = `${llm.baseUrl.replace(/\/$/, "")}/v1beta/models/${encodeURIComponent(
-    llm.model,
+    model,
   )}:generateContent`;
   const response = await safeLlmFetch(endpoint, {
     method: "POST",
@@ -164,7 +228,11 @@ async function callGemini(llm: ResolvedLlm, system: string, user: string): Promi
     throw new Error("Gemini rate-limited the request.");
   }
   if (response.status < 200 || response.status >= 300) {
-    throw new Error("The Gemini request failed.");
+    throw new GeminiModelError(
+      "The Gemini request failed.",
+      response.status,
+      isGeminiModelNotFound(response.status, response.text),
+    );
   }
   const data = JSON.parse(response.text) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;

@@ -484,7 +484,11 @@ export function HelpDeskApp() {
               id="model"
               value={settings.model}
               onChange={(event) => setSettings((current) => ({ ...current, model: event.target.value }))}
-              placeholder="Leave blank for the provider default"
+              placeholder={
+                settings.provider === "gemini"
+                  ? "Leave blank for gemini-3.8-flash"
+                  : "Leave blank for the provider default"
+              }
             />
             <div className="settings-actions">
               <button className="ghost-btn" type="button" onClick={() => setSettingsOpen(false)}>
