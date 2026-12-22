@@ -4,11 +4,11 @@ import type { LlmConfig, LlmProvider, RetrievedChunk } from "@/lib/types";
 
 const DEFAULT_MODELS: Record<LlmProvider, string> = {
   openai: "gpt-4o-mini",
-  gemini: "gemini-3.8-flash",
+  gemini: "gemini-3.5-flash-lite",
   "openai-compatible": "llama3.1",
 };
 
-const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_FALLBACK_MODEL = "gemini-3.8-flash";
 
 export type ResolvedLlm = {
   provider: LlmProvider;
@@ -225,11 +225,11 @@ async function requestGemini(
   });
 
   if (response.status === 429) {
-    throw new Error("Gemini rate-limited the request.");
+    throw new Error("Gemini returned HTTP 429.");
   }
   if (response.status < 200 || response.status >= 300) {
     throw new GeminiModelError(
-      "The Gemini request failed.",
+      `Gemini returned HTTP ${response.status}.`,
       response.status,
       isGeminiModelNotFound(response.status, response.text),
     );

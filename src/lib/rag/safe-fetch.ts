@@ -4,6 +4,7 @@ import type { LookupFunction } from "node:net";
 import { resolveSafeLlmTarget } from "@/lib/rag/safe-url";
 
 const MAX_RESPONSE_BYTES = 200_000;
+const DEFAULT_TIMEOUT_MS = 30_000;
 
 export async function safeLlmFetch(
   rawUrl: string,
@@ -16,16 +17,19 @@ export async function safeLlmFetch(
 ): Promise<{ status: number; text: string }> {
   const target = await resolveSafeLlmTarget(rawUrl);
   const url = new URL(rawUrl);
-  const address = target.addresses[0];
-  const family = address.includes(":") ? 6 : 4;
+  const addresses = connectionAddresses(target.addresses);
   const transport = url.protocol === "http:" ? http : https;
 
   const lookup: LookupFunction = (_hostname, options, callback) => {
+    const records = addresses.map((address) => ({
+      address,
+      family: address.includes(":") ? 6 : 4,
+    }));
     if (options.all) {
-      callback(null, [{ address, family }]);
+      callback(null, records);
       return;
     }
-    callback(null, address, family);
+    callback(null, records[0].address, records[0].family);
   };
 
   return new Promise((resolve, reject) => {
@@ -72,7 +76,7 @@ export async function safeLlmFetch(
       },
     );
 
-    request.setTimeout(init.timeoutMs ?? 20000, () => {
+    request.setTimeout(init.timeoutMs ?? DEFAULT_TIMEOUT_MS, () => {
       request.destroy();
       reject(new Error("The LLM request timed out."));
     });
@@ -82,4 +86,10 @@ export async function safeLlmFetch(
     request.write(init.body);
     request.end();
   });
+}
+
+function connectionAddresses(addresses: string[]): string[] {
+  const ipv4 = addresses.filter((address) => !address.includes(":"));
+  const ipv6 = addresses.filter((address) => address.includes(":"));
+  return ipv4.length > 0 ? ipv4 : ipv6;
 }

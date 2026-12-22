@@ -486,7 +486,7 @@ export function HelpDeskApp() {
               onChange={(event) => setSettings((current) => ({ ...current, model: event.target.value }))}
               placeholder={
                 settings.provider === "gemini"
-                  ? "Leave blank for gemini-3.8-flash"
+                  ? "Leave blank for gemini-3.5-flash-lite"
                   : "Leave blank for the provider default"
               }
             />
