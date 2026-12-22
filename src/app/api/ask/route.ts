@@ -1,11 +1,10 @@
 import { PRELOADED_DOCUMENTS, SAMPLE_QUESTIONS } from "@/lib/kb";
-import { synthesizeDemoAnswer } from "@/lib/rag/demo-answer";
 import { suggestFollowUps } from "@/lib/rag/follow-ups";
-import { generateLiveAnswer, resolveRequestLlm, resolveServerLlm } from "@/lib/rag/llm";
+import { generateLiveAnswer, resolveRequestLlm } from "@/lib/rag/llm";
 import { sanitizeUploadedDocument } from "@/lib/rag/parse-upload";
 import { checkRateLimit } from "@/lib/rag/rate-limit";
 import { retrieveChunks } from "@/lib/rag/retrieve";
-import type { AskMode, AskRequest, AskResponse, SourceDocument } from "@/lib/types";
+import type { AskRequest, AskResponse, RetrievedChunk, SourceDocument } from "@/lib/types";
 
 const MAX_QUESTION = 500;
 const MAX_UPLOADS = 6;
@@ -45,64 +44,84 @@ export async function POST(request: Request) {
 
   const documents = [...PRELOADED_DOCUMENTS, ...uploaded];
   const { sources, chunksSearched } = retrieveChunks(question, documents);
-  const serverGemini = resolveServerLlm();
-  const requestedMode: AskMode =
-    body.mode === "demo" ? "demo" : body.mode === "live" || serverGemini ? "live" : "demo";
-
-  let mode: AskMode = "demo";
-  let answer = "";
-  let grounded = false;
-  let notice: string | undefined;
-  let llmMeta: AskResponse["llm"];
-
-  if (requestedMode === "live") {
-    try {
-      const llm = await resolveRequestLlm(body.llm);
-      if (!llm) {
-        notice =
-          "Live LLM mode is not configured, so this answer was written in Demo Mode from the retrieved passages.";
-      } else if (llm.usedServerKey && !checkRateLimit("live").ok) {
-        notice =
-          "Gemini is busy right now, so this answer was written in Demo Mode from the retrieved passages.";
-      } else {
-        const live = await generateLiveAnswer(question, sources, llm);
-        answer = live.text;
-        mode = "live";
-        grounded = sources.length > 0;
-        llmMeta = {
-          provider: llm.provider,
-          model: live.model,
-          usedServerKey: llm.usedServerKey,
-        };
-      }
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "Live LLM mode failed.";
-      notice = `${reason} Falling back to Demo Mode.`;
-    }
-  }
-
-  if (mode === "demo") {
-    const demo = synthesizeDemoAnswer(question, sources);
-    answer = demo.answer;
-    grounded = demo.grounded;
-  }
-
-  const payload: AskResponse = {
-    answer,
-    mode,
-    grounded,
-    sources,
-    followUps: sources.length > 0 ? suggestFollowUps(sources) : SAMPLE_QUESTIONS.slice(0, 4),
-    retrieval: {
-      method: "BM25",
-      documentsSearched: documents.length,
-      chunksSearched,
-      chunksReturned: sources.length,
-      tookMs: Date.now() - started,
-    },
-    llm: llmMeta,
-    notice,
+  const retrieval = {
+    method: "BM25" as const,
+    documentsSearched: documents.length,
+    chunksSearched,
+    chunksReturned: sources.length,
+    tookMs: Date.now() - started,
   };
 
-  return Response.json(payload);
+  try {
+    const llm = await resolveRequestLlm(body.llm);
+    if (!llm) {
+      return liveFailure(
+        "The answer service is not available right now. Try again in a moment.",
+        503,
+        sources,
+        retrieval,
+      );
+    }
+    if (llm.usedServerKey && !checkRateLimit("live").ok) {
+      return liveFailure(
+        "The answer service is busy. Try again in a moment.",
+        429,
+        sources,
+        retrieval,
+      );
+    }
+
+    const live = await generateLiveAnswer(question, sources, llm);
+    const payload: AskResponse = {
+      answer: live.text,
+      mode: "live",
+      grounded: sources.length > 0,
+      sources,
+      followUps: sources.length > 0 ? suggestFollowUps(sources) : SAMPLE_QUESTIONS.slice(0, 4),
+      retrieval: { ...retrieval, tookMs: Date.now() - started },
+      llm: {
+        provider: llm.provider,
+        model: live.model,
+        usedServerKey: llm.usedServerKey,
+      },
+    };
+    return Response.json(payload);
+  } catch (error) {
+    const failure = describeLiveFailure(error);
+    return liveFailure(failure.message, failure.status, sources, {
+      ...retrieval,
+      tookMs: Date.now() - started,
+    });
+  }
+}
+
+function liveFailure(
+  error: string,
+  status: number,
+  sources: RetrievedChunk[],
+  retrieval: AskResponse["retrieval"],
+) {
+  return Response.json(
+    {
+      error,
+      sources,
+      followUps: sources.length > 0 ? suggestFollowUps(sources) : SAMPLE_QUESTIONS.slice(0, 4),
+      retrieval,
+    },
+    { status },
+  );
+}
+
+function describeLiveFailure(error: unknown): { status: number; message: string } {
+  const reason = error instanceof Error ? error.message : "";
+  if (reason.includes("429") || /rate-limit/i.test(reason)) {
+    return { status: 429, message: "The answer service is busy. Try again in a moment." };
+  }
+  if (/timed out/i.test(reason)) {
+    return { status: 504, message: "The answer took too long. Try again." };
+  }
+  return {
+    status: 502,
+    message: "The answer service could not complete this request. Try again.",
+  };
 }

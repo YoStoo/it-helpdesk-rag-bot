@@ -17,7 +17,7 @@ The desk ships with five preloaded service-desk manuals, so a visitor can ask us
 It also lets you:
 
 - Upload a PDF, TXT, or Markdown manual, then chunk and index it
-- See the retrieved document name, section, snippet, and BM25 relevance score
+- See the retrieved document name, section, and snippet
 - Run suggested follow-up questions with one click
 - Inspect the knowledge base and chunk counts in the sidebar
 
@@ -30,11 +30,9 @@ It also lets you:
 
 Uploaded files stay in the browser and are sent with each question. The preloaded manuals live in the app itself.
 
-## Demo Mode vs Live LLM mode
+## Live answers
 
-**Demo Mode** needs no API key. It builds a step-by-step answer directly from the top retrieved passages and cites them. This is the fallback whenever a live model is unavailable.
-
-**Live LLM mode** sends the same retrieved passages to a model and asks for a grounded, cited answer. When `GEMINI_API_KEY` is set on the server, the desk starts in Live LLM mode with Gemini `gemini-3.5-flash-lite`. If that default model is unavailable, the desk retries once with `gemini-3.8-flash`. If the key is missing, the Gemini request fails, or Gemini rate-limits, the desk writes the Demo Mode answer instead.
+The desk sends the retrieved passages to a model and asks for a grounded, cited answer. When `GEMINI_API_KEY` is set on the server, visitors get Gemini `gemini-3.5-flash-lite` by default. If that model is unavailable, the desk retries once with `gemini-3.8-flash`. If the model is missing, busy, or fails, the desk shows a clear error and a retry option.
 
 Settings can also hold a browser-session key for Gemini, OpenAI, or an OpenAI-compatible endpoint such as a local Ollama server. A hosted deployment cannot reach a model server on your laptop.
 
@@ -60,7 +58,7 @@ Optional Gemini key for local Live LLM mode:
 GEMINI_API_KEY=...
 ```
 
-The default Gemini model is `gemini-3.5-flash-lite`. Without that key, local runs stay in Demo Mode.
+The default Gemini model is `gemini-3.5-flash-lite`. A local run needs that key, or a key entered in Settings, before it can write a live answer.
 
 ## Sample upload
 
@@ -69,7 +67,7 @@ Download `public/samples/conference-room-av-faq.md` from the Knowledge Base pane
 ## Project layout
 
 - `src/content/kb/` — preloaded manuals
-- `src/lib/rag/` — chunking, BM25 retrieval, demo answers, and optional LLM calls
+- `src/lib/rag/` — chunking, BM25 retrieval, and LLM calls
 - `src/app/api/` — ask, upload, document, and status routes
 - `src/components/` — help-desk interface
 

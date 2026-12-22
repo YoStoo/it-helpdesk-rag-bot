@@ -3,7 +3,6 @@
 import { AnswerBody } from "@/components/answer-body";
 import { SAMPLE_QUESTIONS } from "@/lib/kb";
 import type {
-  AskMode,
   AskResponse,
   IndexedDocument,
   LlmProvider,
@@ -12,7 +11,6 @@ import type {
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 type UploadedDocument = IndexedDocument & { text: string };
-
 type ChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -27,11 +25,23 @@ type Settings = {
   model: string;
 };
 
+type AskFailure = {
+  error?: string;
+  sources?: RetrievedChunk[];
+  retrieval?: AskResponse["retrieval"];
+};
+
 const STORAGE_UPLOADS = "helpdesk-uploads";
 const STORAGE_SETTINGS = "helpdesk-llm-settings";
+const STORAGE_THEME = "helpdesk-theme";
+const THINKING_STEPS = [
+  "Searching IT manuals...",
+  "Reading matched sections...",
+  "Drafting cited answer...",
+];
 
 const emptySettings: Settings = {
-  provider: "openai",
+  provider: "gemini",
   apiKey: "",
   baseUrl: "http://127.0.0.1:11434/v1",
   model: "",
@@ -60,24 +70,39 @@ function hydrateFromBrowser(
   }
 }
 
+function readTheme(): "light" | "dark" {
+  const current = document.documentElement.dataset.theme;
+  return current === "dark" ? "dark" : "light";
+}
+
+function applyTheme(theme: "light" | "dark") {
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+  window.localStorage.setItem(STORAGE_THEME, theme);
+}
+
 export function HelpDeskApp() {
   const [documents, setDocuments] = useState<IndexedDocument[]>([]);
   const [uploads, setUploads] = useState<UploadedDocument[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [question, setQuestion] = useState("");
-  const [mode, setMode] = useState<AskMode>("demo");
   const [serverGemini, setServerGemini] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [thinkingStep, setThinkingStep] = useState(0);
   const [error, setError] = useState("");
+  const [retryQuestion, setRetryQuestion] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<Settings>(emptySettings);
+  const [showTechnical, setShowTechnical] = useState(false);
   const [mobileTab, setMobileTab] = useState<"ask" | "kb" | "sources">("ask");
   const [activeSources, setActiveSources] = useState<RetrievedChunk[]>([]);
+  const [activeRetrieval, setActiveRetrieval] = useState<AskResponse["retrieval"] | null>(null);
   const [expandedDoc, setExpandedDoc] = useState<string | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const questionRef = useRef<HTMLTextAreaElement>(null);
+  const askIdRef = useRef(0);
 
   const allDocuments = useMemo(() => [...documents, ...uploads], [documents, uploads]);
-  const totalChunks = allDocuments.reduce((sum, document) => sum + document.chunkCount, 0);
 
   useEffect(() => {
     void fetch("/api/documents")
@@ -93,29 +118,62 @@ export function HelpDeskApp() {
 
     void fetch("/api/status")
       .then((response) => response.json())
-      .then((data: { llmConfigured?: boolean; defaultMode?: AskMode }) => {
-        const configured = Boolean(data.llmConfigured);
-        setServerGemini(configured);
-        if (data.defaultMode === "live" || configured) setMode("live");
+      .then((data: { llmConfigured?: boolean }) => {
+        setServerGemini(Boolean(data.llmConfigured));
       })
       .catch(() => undefined);
   }, []);
 
   useEffect(() => {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages, busy]);
+  }, [messages, busy, thinkingStep]);
 
-  async function ask(nextQuestion: string) {
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setInterval(() => {
+      setThinkingStep((current) => (current + 1) % THINKING_STEPS.length);
+    }, 1400);
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
+  function toggleTheme() {
+    applyTheme(readTheme() === "dark" ? "light" : "dark");
+  }
+
+  function startNewChat() {
+    askIdRef.current += 1;
+    setMessages([]);
+    setQuestion("");
+    setError("");
+    setRetryQuestion("");
+    setActiveSources([]);
+    setActiveRetrieval(null);
+    setShowTechnical(false);
+    setBusy(false);
+    setThinkingStep(0);
+    setMobileTab("ask");
+    window.requestAnimationFrame(() => {
+      questionRef.current?.focus();
+    });
+  }
+
+  async function ask(nextQuestion: string, options?: { retry?: boolean }) {
     const trimmed = nextQuestion.trim();
     if (!trimmed || busy) return;
+    const requestId = askIdRef.current + 1;
+    askIdRef.current = requestId;
     setBusy(true);
+    setThinkingStep(0);
     setError("");
+    setRetryQuestion("");
     setQuestion("");
     setMobileTab("ask");
-    setMessages((current) => [
-      ...current,
-      { id: crypto.randomUUID(), role: "user", text: trimmed },
-    ]);
+    if (!options?.retry) {
+      setMessages((current) => [
+        ...current,
+        { id: crypto.randomUUID(), role: "user", text: trimmed },
+      ]);
+    }
 
     try {
       const response = await fetch("/api/ask", {
@@ -123,7 +181,7 @@ export function HelpDeskApp() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           question: trimmed,
-          mode,
+          mode: "live",
           uploadedDocuments: uploads.map((document) => ({
             id: document.id,
             title: document.title,
@@ -131,7 +189,7 @@ export function HelpDeskApp() {
             text: document.text,
           })),
           llm:
-            mode === "live" && (settings.apiKey || settings.provider === "openai-compatible")
+            settings.apiKey || settings.provider === "openai-compatible"
               ? {
                   provider: settings.provider,
                   apiKey: settings.apiKey || undefined,
@@ -142,9 +200,11 @@ export function HelpDeskApp() {
               : undefined,
         }),
       });
-      const data = (await response.json()) as AskResponse & { error?: string };
+      const data = (await response.json()) as AskResponse & AskFailure;
+      if (requestId !== askIdRef.current) return;
+      if (data.sources) setActiveSources(data.sources);
+      if (data.retrieval) setActiveRetrieval(data.retrieval);
       if (!response.ok) throw new Error(data.error || "The help desk could not answer.");
-      setActiveSources(data.sources);
       setMessages((current) => [
         ...current,
         {
@@ -155,15 +215,18 @@ export function HelpDeskApp() {
         },
       ]);
     } catch (askError) {
+      if (requestId !== askIdRef.current) return;
       setError(askError instanceof Error ? askError.message : "The help desk could not answer.");
+      setRetryQuestion(trimmed);
     } finally {
-      setBusy(false);
+      if (requestId === askIdRef.current) setBusy(false);
     }
   }
 
   async function onUpload(file: File | undefined) {
     if (!file) return;
     setError("");
+    setRetryQuestion("");
     const form = new FormData();
     form.set("file", file);
     try {
@@ -212,25 +275,26 @@ export function HelpDeskApp() {
           <div className="brand-mark">HD</div>
           <div>
             <h1>IT Help Desk</h1>
-            <p>Shervin Wilkinson · Retrieval-augmented service desk</p>
+            <p>Shervin Wilkinson · AI service desk</p>
           </div>
         </div>
         <div className="top-actions">
-          <button
-            className="mode-pill"
-            data-active={mode === "demo"}
-            onClick={() => setMode("demo")}
-            type="button"
-          >
-            Demo Mode
+          <button className="ghost-btn" type="button" onClick={startNewChat}>
+            New chat
           </button>
           <button
-            className="mode-pill"
-            data-active={mode === "live"}
-            onClick={() => setMode("live")}
+            className="theme-toggle"
             type="button"
+            onClick={toggleTheme}
+            aria-label="Toggle color theme"
+            title="Toggle color theme"
           >
-            Live LLM
+            <span className="theme-when-light" aria-hidden="true">
+              ☾ Dark
+            </span>
+            <span className="theme-when-dark" aria-hidden="true">
+              ☀ Light
+            </span>
           </button>
           <button className="ghost-btn" type="button" onClick={() => setSettingsOpen(true)}>
             Settings
@@ -257,9 +321,7 @@ export function HelpDeskApp() {
       <div className="workspace">
         <aside className="rail" data-open={mobileTab === "kb"}>
           <p className="section-label">Knowledge Base</p>
-          <p className="muted">
-            {allDocuments.length} documents · {totalChunks} indexed chunks
-          </p>
+          <p className="muted">{allDocuments.length} manuals ready</p>
           {allDocuments.map((document) => (
             <article className="doc-card" key={document.id}>
               <button
@@ -271,9 +333,6 @@ export function HelpDeskApp() {
                 <p>{document.summary}</p>
                 <div className="meta-row">
                   <span className="tag">{document.kind === "preloaded" ? "Preloaded" : "Uploaded"}</span>
-                  <span className="tag">
-                    {document.chunkCount} {document.chunkCount === 1 ? "chunk" : "chunks"}
-                  </span>
                 </div>
               </button>
               {expandedDoc === document.id ? (
@@ -295,7 +354,7 @@ export function HelpDeskApp() {
 
           <div className="upload-box">
             <strong>Upload a manual</strong>
-            <p className="muted">PDF, TXT, or Markdown. The file is chunked and added to retrieval.</p>
+            <p className="muted">PDF, TXT, or Markdown. The file is added to the knowledge base.</p>
             <label className="upload-btn">
               Choose file
               <input
@@ -317,27 +376,33 @@ export function HelpDeskApp() {
           </div>
 
           <div className="pipeline">
-            <p className="section-label">RAG pipeline</p>
+            <p className="section-label">How answers are built</p>
             <ol>
-              <li>Split manuals into section-aware chunks.</li>
-              <li>Rank chunks with BM25 against the question.</li>
-              <li>Write a grounded answer and show the retrieved passages.</li>
+              <li>Split manuals into readable sections.</li>
+              <li>Find the passages that match the question.</li>
+              <li>Write a cited answer from those passages.</li>
             </ol>
           </div>
         </aside>
 
         <main className="main" data-open={mobileTab === "ask"}>
-          {error ? <div className="notice">{error}</div> : null}
+          {error ? (
+            <div className="notice">
+              <span>{error}</span>
+              {retryQuestion ? (
+                <button className="ghost-btn" type="button" onClick={() => void ask(retryQuestion, { retry: true })}>
+                  Retry
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <div className="chat-log" ref={logRef}>
             {messages.length === 0 ? (
               <section className="welcome">
                 <h2>Ask a real IT question</h2>
                 <p>
-                  This desk searches five preloaded manuals, then writes a cited answer from the
-                  passages it retrieved.{" "}
-                  {serverGemini
-                    ? "Live Gemini is on for this desk, and Demo Mode stays available if Gemini is unavailable."
-                    : "Demo Mode needs no API key, so the live portfolio link always works."}
+                  This desk searches the service manuals, then writes a cited answer from the
+                  passages it finds.
                 </p>
                 <div className="chip-row">
                   {SAMPLE_QUESTIONS.map((sample) => (
@@ -350,16 +415,6 @@ export function HelpDeskApp() {
             ) : (
               messages.map((message) => (
                 <article className={`bubble ${message.role}`} key={message.id}>
-                  {message.role === "assistant" && message.response ? (
-                    <div className="bubble-meta">
-                      <span>{message.response.mode === "demo" ? "Demo Mode" : "Live LLM"}</span>
-                      <span>
-                        {message.response.retrieval.method} · {message.response.retrieval.chunksReturned}{" "}
-                        chunks · {message.response.retrieval.tookMs} ms
-                      </span>
-                    </div>
-                  ) : null}
-                  {message.response?.notice ? <div className="notice">{message.response.notice}</div> : null}
                   {message.role === "assistant" ? <AnswerBody text={message.text} /> : message.text}
                   {message.response ? (
                     <div className="chip-row">
@@ -378,11 +433,29 @@ export function HelpDeskApp() {
                 </article>
               ))
             )}
-            {busy ? <div className="muted">Searching the manuals…</div> : null}
+            {busy ? (
+              <div className="thinking-card" aria-live="polite">
+                <div className="thinking-orb" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+                <div>
+                  <strong>Working on your answer</strong>
+                  <p className="thinking-step">{THINKING_STEPS[thinkingStep]}</p>
+                  <div className="thinking-track" aria-hidden="true">
+                    {THINKING_STEPS.map((step, index) => (
+                      <span key={step} data-active={index === thinkingStep} />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           <form className="composer" onSubmit={onSubmit}>
             <textarea
+              ref={questionRef}
               value={question}
               onChange={(event) => setQuestion(event.target.value)}
               placeholder="Ask about VPN, passwords, printers, phishing, or an uploaded manual"
@@ -400,11 +473,9 @@ export function HelpDeskApp() {
         </main>
 
         <aside className="sources" data-open={mobileTab === "sources"}>
-          <p className="section-label">Sources & Retrieved Chunks</p>
+          <p className="section-label">Sources</p>
           {activeSources.length === 0 ? (
-            <p className="muted">
-              Ask a question to see the exact document, section, snippet, and BM25 relevance score.
-            </p>
+            <p className="muted">Ask a question to see the document, section, and passage behind the answer.</p>
           ) : (
             activeSources.map((source, index) => (
               <article className="source-card" key={source.id}>
@@ -412,20 +483,44 @@ export function HelpDeskApp() {
                   [{index + 1}] {source.documentTitle}
                 </h3>
                 <p>{source.section}</p>
-                <div className="meta-row">
-                  <span className="tag">score {source.score}</span>
-                  <span className="tag">relevance {Math.round(source.relevance * 100)}%</span>
-                </div>
-                <div className="score-bar" aria-hidden="true">
-                  <span style={{ width: `${Math.max(8, source.relevance * 100)}%` }} />
-                </div>
                 <details open={index === 0}>
                   <summary>Show retrieved snippet</summary>
                   <pre>{source.text}</pre>
                 </details>
+                {showTechnical ? (
+                  <div className="tech-block">
+                    <div className="meta-row">
+                      <span className="tag">score {source.score}</span>
+                      <span className="tag">relevance {Math.round(source.relevance * 100)}%</span>
+                    </div>
+                    <div className="score-bar" aria-hidden="true">
+                      <span style={{ width: `${Math.max(8, source.relevance * 100)}%` }} />
+                    </div>
+                  </div>
+                ) : null}
               </article>
             ))
           )}
+          <details
+            className="tech-details"
+            open={showTechnical}
+            onToggle={(event) => setShowTechnical(event.currentTarget.open)}
+          >
+            <summary>Technical details</summary>
+            {activeRetrieval ? (
+              <ul>
+                <li>Retrieval: {activeRetrieval.method}</li>
+                <li>
+                  Searched {activeRetrieval.chunksSearched} chunks across {activeRetrieval.documentsSearched}{" "}
+                  manuals
+                </li>
+                <li>Returned {activeRetrieval.chunksReturned} passages</li>
+                <li>Latency: {(activeRetrieval.tookMs / 1000).toFixed(1)} s</li>
+              </ul>
+            ) : (
+              <p className="muted">Ask a question to inspect retrieval details.</p>
+            )}
+          </details>
         </aside>
       </div>
 
@@ -436,12 +531,12 @@ export function HelpDeskApp() {
             onClick={(event) => event.stopPropagation()}
             onSubmit={saveSettings}
           >
-            <h2>Live LLM settings</h2>
+            <h2>Model settings</h2>
             <p className="muted">
               {serverGemini
-                ? "This desk uses the server Gemini key by default. You can still add a different key here for this browser session."
-                : "Demo Mode is the default and needs no API key. To use Live LLM, add a key here for this browser session."}{" "}
-              If Gemini is unavailable or rate-limited, answers fall back to Demo Mode.
+                ? "This desk uses the built-in Gemini model by default. You can add a different key for this browser session."
+                : "Add a Gemini, OpenAI, or local model key for this browser session."}{" "}
+              If the model is unavailable, you can retry the question.
             </p>
             <label htmlFor="provider">Provider</label>
             <select
@@ -454,8 +549,8 @@ export function HelpDeskApp() {
                 }))
               }
             >
-              <option value="openai">OpenAI</option>
               <option value="gemini">Gemini</option>
+              <option value="openai">OpenAI</option>
               <option value="openai-compatible">OpenAI-compatible / Ollama</option>
             </select>
             <label htmlFor="apiKey">API key</label>
