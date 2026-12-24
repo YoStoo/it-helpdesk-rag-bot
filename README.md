@@ -2,7 +2,11 @@
 
 **Live demo:** [https://it-helpdesk.apps.grok.bot](https://it-helpdesk.apps.grok.bot)
 
-A portfolio project by Shervin Wilkinson, an aspiring IT and AI engineer. The app is a retrieval-augmented IT help desk: ask a real support question and get a grounded answer with the exact manual passages that supported it.
+A portfolio project by Shervin Wilkinson, who builds projects in tech and AI. The app is a retrieval-augmented IT help desk: ask a real support question and get a grounded answer with the exact manual passages that supported it.
+
+## Why this helps an IT desk
+
+Help desk staff answer many of the same questions every day, like VPN problems, password resets, and printer setup. The answers usually live in manuals that take time to search. This app finds the right passages fast and writes an answer that points back to them, so the person helping can check the source before sharing the steps. Uploading a new manual adds it to the search right away.
 
 ## What it does
 
@@ -70,10 +74,10 @@ Download `public/samples/conference-room-av-faq.md` from the Knowledge Base pane
 
 ## Project layout
 
-- `src/content/kb/` — preloaded manuals
-- `src/lib/rag/` — chunking, BM25 retrieval, and LLM calls
-- `src/app/api/` — ask, upload, document, and status routes
-- `src/components/` — help-desk interface
+- `src/content/kb/`: preloaded manuals
+- `src/lib/rag/`: chunking, BM25 retrieval, and LLM calls
+- `src/app/api/`: ask, upload, document, and status routes
+- `src/components/`: help-desk interface
 
 ## Stack
 
